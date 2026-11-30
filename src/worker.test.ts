@@ -36,11 +36,11 @@ const workspaceList = {
   truncated: false
 }
 
-function host() {
+function host(workspaces: unknown = workspaceList) {
   return mockHost({
     settings: { serverUrl: 'http://aw.test:5666', trackAgents: true },
     results: {
-      'workspace.list': workspaceList,
+      'workspace.list': workspaces,
       'agents.list': { agents: [{ terminalId: 't1', title: 'Fix bug', agent: 'claude', state: 'working', stateStartedAt: 0 }] },
       'statusBar.update': { ok: true }
     }
@@ -95,4 +95,23 @@ test('an unreachable server is reported in the status bar and never throws', asy
     ['danger']
   )
   assert.match(String(await worker.command('aw-watcher-orca.status')), /unreachable: fetch failed/)
+})
+
+test('a folder workspace matches its list row although the context names no branch', async () => {
+  const folder = { id: 'wl-2', kind: 'folder', name: 'notes', project: 'notes', path: '/src/notes', branch: null, hostId: 'local' }
+  worker = await mountWorker(main, { host: host({ workspaces: [folder], truncated: false }) })
+  await worker.emit('workspace.changed', { context: { workspaceId: 'other-id', branch: '', displayName: 'notes', terminals: [] } })
+  const last = requests.at(-1)?.body as { data: Record<string, string> }
+  assert.equal(last.data.project, 'notes')
+  assert.equal(last.data.file, '/src/notes')
+})
+
+test('an unknown focused workspace is logged once with the list rows', async () => {
+  worker = await mountWorker(main, { host: host() })
+  const context = { workspaceId: 'x-1', branch: 'main', displayName: 'main', terminals: [] }
+  await worker.emit('workspace.changed', { context })
+  await worker.emit('workspace.changed', { context })
+  const logged = worker.logs.filter((line) => line.startsWith('Focused workspace not in workspace.list'))
+  assert.equal(logged.length, 1)
+  assert.match(logged[0], /"workspaceId":"x-1".*wl-1 pinniped \(pinniped\)/)
 })

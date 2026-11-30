@@ -161,6 +161,8 @@ export async function deactivate(): Promise<void> {
 class WorkspaceDirectory {
   readonly #orca: OrcaWorkerApi
   #rows: Workspace[] | undefined
+  // Logged once each, so the log shows why their events carry no project.
+  readonly #unmatched = new Set<string>()
 
   constructor(orca: OrcaWorkerApi) {
     this.#orca = orca
@@ -174,19 +176,34 @@ class WorkspaceDirectory {
     return (await this.#find((row) => row.id === id)) ?? null
   }
 
-  /** The focus event carries an id, a name and a branch; match on the id first, then on both. */
+  /**
+   * The focus event carries an id, a name and a branch; match on the id first, then on both.
+   * Folder workspaces have no branch: the context names it `""`, `workspace.list` names it null.
+   */
   async resolveFocus(context: FocusContext): Promise<Workspace> {
+    const branch = context.branch || UNKNOWN
     const found =
       (context.workspaceId ? await this.#find((row) => row.id === context.workspaceId) : undefined) ??
-      (await this.#find((row) => row.name === context.displayName && row.branch === context.branch))
+      (await this.#find((row) => row.name === context.displayName && row.branch === branch))
+    if (!found) this.#logUnmatched(context)
     return (
       found ?? {
         id: context.workspaceId ?? context.displayName,
         name: context.displayName,
         project: UNKNOWN,
-        branch: context.branch || UNKNOWN,
+        branch,
         path: UNKNOWN
       }
+    )
+  }
+
+  #logUnmatched(context: FocusContext): void {
+    const key = context.workspaceId ?? context.displayName
+    if (this.#unmatched.has(key)) return
+    this.#unmatched.add(key)
+    const rows = (this.#rows ?? []).map((row) => `${row.id} ${row.name} (${row.branch})`)
+    this.#orca.log(
+      `Focused workspace not in workspace.list: ${JSON.stringify(context)}; rows: ${rows.join(', ') || 'none'}`
     )
   }
 
