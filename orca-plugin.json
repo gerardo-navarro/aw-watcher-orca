@@ -1,0 +1,56 @@
+{
+  "manifestVersion": 2,
+  "id": "aw-watcher-orca",
+  "name": "ActivityWatch",
+  "version": "0.1.0",
+  "description": "Sends the workspaces you work in and the time your agents work to ActivityWatch.",
+  "author": { "name": "Gerardo Navarro" },
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "capabilities": [
+    { "kind": "workspace:read" },
+    { "kind": "agent:read" },
+    { "kind": "settings:own" }
+  ],
+  "contributes": {
+    "events": [
+      { "on": "workspace.changed" },
+      { "on": "agent.status.changed" },
+      { "on": "workspace.created" },
+      { "on": "workspace.removed" }
+    ],
+    "hooks": [{ "event": "editor.save.before" }],
+    "commands": [{ "id": "aw-watcher-orca.status", "title": "ActivityWatch: Show status" }],
+    "statusBarItems": [
+      {
+        "id": "aw-status",
+        "text": "AW",
+        "icon": "activity",
+        "tooltip": "ActivityWatch: starting",
+        "command": "aw-watcher-orca.status"
+      }
+    ],
+    "settings": [
+      {
+        "key": "serverUrl",
+        "title": "ActivityWatch server URL",
+        "description": "aw-server on the machine that runs Orca. 5666 is the default of aw-server in testing mode.",
+        "type": "string",
+        "default": "http://localhost:5600",
+        "placeholder": "http://localhost:5600"
+      },
+      {
+        "key": "trackAgents",
+        "title": "Track agent activity",
+        "description": "Record when agents work or wait on you in the aw-watcher-orca-agents bucket.",
+        "type": "boolean",
+        "default": true
+      }
+    ]
+  }
+}

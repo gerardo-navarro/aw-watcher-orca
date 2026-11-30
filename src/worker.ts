@@ -1,0 +1,208 @@
+// Orca worker: listens to workspace focus, file saves and agent status, and reports them to
+// ActivityWatch through the tracker. The status bar item keeps the worker running while the
+// plugin is enabled and shows whether aw-server answers.
+import { hostname } from 'node:os'
+import type { OrcaWorkerApi } from 'orca/worker'
+import { AwClient } from './aw-client.ts'
+import { Tracker, UNKNOWN, type AgentInfo, type Workspace } from './tracker.ts'
+
+export const TICK_MS = 30_000
+const STATUS_ITEM = 'aw-status'
+const DEFAULT_URL = 'http://localhost:5600'
+
+type WorkspaceRow = { id: string; name: string; project?: string | null; path: string; branch: string | null }
+type FocusContext = { workspaceId?: string; branch: string; displayName: string }
+
+let stop: (() => Promise<void>) | undefined
+
+export default async function activate(orca: OrcaWorkerApi): Promise<void> {
+  const host = hostname()
+  let serverUrl = await readString(orca, 'serverUrl', DEFAULT_URL)
+  let trackAgents = (await orca.settings.get('trackAgents')) !== false
+  let client = new AwClient(serverUrl, 'aw-watcher-orca')
+  let connected: boolean | undefined
+  let lastError = ''
+
+
+  const setStatus = (ok: boolean, error = ''): void => {
+    if (ok === connected && error === lastError) return
+    connected = ok
+    lastError = error
+    if (!ok) {
+      orca.log(`ActivityWatch unreachable at ${serverUrl}: ${error}`)
+      client.reset()
+    }
+    void orca.host
+      .call('statusBar.update', {
+        id: STATUS_ITEM,
+        tone: ok ? 'success' : 'danger',
+        tooltip: ok ? `ActivityWatch: sending to ${serverUrl}` : `ActivityWatch: ${serverUrl} unreachable`
+      })
+      .catch(() => undefined)
+  }
+
+  // Only requests that reached aw-server mark it reachable; a tick with nothing to send does not.
+  const tracker = new Tracker(
+    {
+      heartbeat: async (bucket, pulsetime, event) => {
+        await client.heartbeat(bucket, pulsetime, event)
+        setStatus(true)
+      },
+      insertEvents: async (bucket, events) => {
+        if (events.length === 0) return
+        await client.insertEvents(bucket, events)
+        setStatus(true)
+      }
+    },
+    host,
+    () => trackAgents
+  )
+
+  // Every write goes through here: a missing aw-server must never break Orca or the worker.
+  const send = async (write: () => Promise<void>): Promise<void> => {
+    try {
+      await write()
+    } catch (error) {
+      setStatus(false, error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  const workspaces = new WorkspaceDirectory(orca)
+  const agentKinds = new Map<string, string>()
+
+  orca.events.on('workspace.changed', async ({ context }) => {
+    const workspace = context ? await workspaces.resolveFocus(context) : null
+    await send(() => tracker.setFocus(workspace, Date.now()))
+  })
+
+  orca.events.on('workspace.created', () => workspaces.invalidate())
+  orca.events.on('workspace.removed', () => workspaces.invalidate())
+
+  orca.events.on('agent.status.changed', async (event) => {
+    const workspaceId = event.workspaceListId ?? event.workspaceId
+    const workspace = workspaceId ? await workspaces.byId(workspaceId) : null
+    const info: AgentInfo = {
+      workspace,
+      title: event.title ?? UNKNOWN,
+      agent: await agentKind(event.paneKey, event.terminalId, event.workspaceId)
+    }
+    await send(() => tracker.agentStatus(event.paneKey, event.state, info, Date.now()))
+  })
+
+  orca.hooks.on('editor.save.before', (event) => {
+    // Observe only, and never hold up the save: the write runs after the hook returns.
+    void send(() => tracker.fileSaved(event.workspaceId, event.path, event.languageId, Date.now()))
+    return undefined
+  })
+
+  orca.commands.register('aw-watcher-orca.status', () => {
+    const focus = tracker.focus
+    return [
+      `Server: ${serverUrl} (${connected === undefined ? 'no data sent yet' : connected ? 'reachable' : `unreachable: ${lastError}`})`,
+      `Buckets: aw-watcher-orca_${host}, aw-watcher-orca-agents_${host}${trackAgents ? '' : ' (agent tracking off)'}`,
+      `Focused workspace: ${focus ? `${focus.project} / ${focus.name} (${focus.branch})` : 'none'}`
+    ].join('\n')
+  })
+
+  orca.settings.onDidChange(async () => {
+    serverUrl = await readString(orca, 'serverUrl', DEFAULT_URL)
+    trackAgents = (await orca.settings.get('trackAgents')) !== false
+    client = new AwClient(serverUrl, 'aw-watcher-orca')
+    connected = undefined
+  })
+
+  const timer = setInterval(() => {
+    const now = Date.now()
+    void send(async () => {
+      await tracker.heartbeatFocus(now)
+      await tracker.flushAgents(now)
+    })
+  }, TICK_MS)
+
+  stop = async () => {
+    clearInterval(timer)
+    await send(() => tracker.close(Date.now()))
+  }
+
+  // agents.list names the agent CLI (claude, codex, ...); the status event does not.
+  async function agentKind(paneKey: string, terminalId?: string, workspaceId?: string | null): Promise<string> {
+    const known = agentKinds.get(paneKey)
+    if (known) return known
+    if (!terminalId || !workspaceId) return UNKNOWN
+    try {
+      const { agents } = await orca.host.call('agents.list', { workspaceId })
+      const kind = agents.find((agent) => agent.terminalId === terminalId)?.agent ?? UNKNOWN
+      if (kind !== UNKNOWN) agentKinds.set(paneKey, kind)
+      return kind
+    } catch {
+      return UNKNOWN
+    }
+  }
+}
+
+export async function deactivate(): Promise<void> {
+  await stop?.()
+  stop = undefined
+}
+
+/** Caches `workspace.list` and `project.list`, and refreshes them when an id is unknown. */
+class WorkspaceDirectory {
+  readonly #orca: OrcaWorkerApi
+  #rows: Workspace[] | undefined
+
+  constructor(orca: OrcaWorkerApi) {
+    this.#orca = orca
+  }
+
+  invalidate(): void {
+    this.#rows = undefined
+  }
+
+  async byId(id: string): Promise<Workspace | null> {
+    return (await this.#find((row) => row.id === id)) ?? null
+  }
+
+  /** The focus event carries an id, a name and a branch; match on the id first, then on both. */
+  async resolveFocus(context: FocusContext): Promise<Workspace> {
+    const found =
+      (context.workspaceId ? await this.#find((row) => row.id === context.workspaceId) : undefined) ??
+      (await this.#find((row) => row.name === context.displayName && row.branch === context.branch))
+    return (
+      found ?? {
+        id: context.workspaceId ?? context.displayName,
+        name: context.displayName,
+        project: UNKNOWN,
+        branch: context.branch || UNKNOWN,
+        path: UNKNOWN
+      }
+    )
+  }
+
+  async #find(match: (row: Workspace) => boolean): Promise<Workspace | undefined> {
+    const cached = this.#rows?.find(match)
+    if (cached) return cached
+    this.#rows = await this.#load()
+    return this.#rows.find(match)
+  }
+
+  async #load(): Promise<Workspace[]> {
+    try {
+      const { workspaces } = await this.#orca.host.call('workspace.list', {})
+      return workspaces.map((row: WorkspaceRow) => ({
+        id: row.id,
+        name: row.name,
+        project: row.project || UNKNOWN,
+        branch: row.branch || UNKNOWN,
+        path: row.path
+      }))
+    } catch (error) {
+      this.#orca.log(`workspace.list failed: ${error instanceof Error ? error.message : String(error)}`)
+      return []
+    }
+  }
+}
+
+async function readString(orca: OrcaWorkerApi, key: string, fallback: string): Promise<string> {
+  const value = await orca.settings.get(key)
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : fallback
+}
