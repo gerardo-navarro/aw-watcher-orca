@@ -59,6 +59,8 @@ pip install aw-server && aw-server --testing --storage memory &
 AW_E2E_URL=http://localhost:5666 orca plugin test .
 ```
 
+Working from a Lima VM: see [docs/lima-dev-setup.md](docs/lima-dev-setup.md).
+
 ## Alternatives we checked
 
 - [hawkxdev/aw-watcher-orca](https://github.com/hawkxdev/aw-watcher-orca): a Python daemon for macOS that polls `orca worktree ps`. It runs outside Orca and uses the same bucket name `aw-watcher-orca_<hostname>` with type `currentwindow`. Do not run both.
