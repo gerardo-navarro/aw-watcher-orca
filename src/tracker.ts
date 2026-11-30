@@ -7,7 +7,7 @@
 //   is working, or waiting on the person. Agents run in parallel, so these are inserted as
 //   finished spans; heartbeats only merge with the last event of a bucket.
 
-import type { AwEvent, BucketSpec } from './aw-client.ts'
+import type { IEvent } from '../vendor/aw-client/aw-client.js'
 
 export const EDITOR_PULSETIME = 60
 export const UNKNOWN = 'unknown'
@@ -20,6 +20,12 @@ export type Workspace = {
   path: string
 }
 
+export type BucketSpec = {
+  id: string
+  type: string
+  hostname: string
+}
+
 export type AgentState = 'working' | 'blocked' | 'waiting' | 'done'
 
 export type AgentInfo = {
@@ -29,8 +35,8 @@ export type AgentInfo = {
 }
 
 export type Sink = {
-  heartbeat(bucket: BucketSpec, pulsetime: number, event: AwEvent): Promise<void>
-  insertEvents(bucket: BucketSpec, events: AwEvent[]): Promise<void>
+  heartbeat(bucket: BucketSpec, pulsetime: number, event: IEvent): Promise<void>
+  insertEvents(bucket: BucketSpec, events: IEvent[]): Promise<void>
 }
 
 type Span = { info: AgentInfo; state: AgentState; start: number }
@@ -82,7 +88,7 @@ export class Tracker {
     if (!workspace) return
     const last = this.#lastFile.get(workspace.id)
     await this.#sink.heartbeat(this.#editor, EDITOR_PULSETIME, {
-      timestamp: new Date(now).toISOString(),
+      timestamp: new Date(now),
       duration: 0,
       data: {
         project: workspace.project,
@@ -124,10 +130,10 @@ export class Tracker {
   }
 }
 
-function spanEvent(span: Span, end: number): AwEvent {
+function spanEvent(span: Span, end: number): IEvent {
   const workspace = span.info.workspace
   return {
-    timestamp: new Date(span.start).toISOString(),
+    timestamp: new Date(span.start),
     duration: Math.max(0, (end - span.start) / 1000),
     data: {
       agent: span.info.agent,
@@ -140,8 +146,8 @@ function spanEvent(span: Span, end: number): AwEvent {
   }
 }
 
-function isLongEnough(event: AwEvent): boolean {
-  return event.duration > 0
+function isLongEnough(event: IEvent): boolean {
+  return (event.duration ?? 0) > 0
 }
 
 const LANGUAGES: Record<string, string> = {

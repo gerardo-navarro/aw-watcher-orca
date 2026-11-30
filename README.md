@@ -5,7 +5,7 @@ An [Orca](https://github.com/stablyai/orca) plugin that sends your Orca activity
 - **You:** the workspace in focus (project, worktree, branch) and the files you save in Orca's editor.
 - **Your agents:** when each agent works, or waits on you, per workspace.
 
-It uses only Orca's public plugin API and plain `fetch`. It has no npm dependencies and no build step.
+It uses only Orca's public plugin API, and talks to ActivityWatch through [aw-client](https://github.com/ActivityWatch/aw-client-js), ActivityWatch's JavaScript client.
 
 ## Buckets
 
@@ -67,6 +67,16 @@ Working from a Lima VM: see [docs/lima-dev-setup.md](docs/lima-dev-setup.md).
 - [nknwns/orca-wakatime](https://github.com/nknwns/orca-wakatime): an Orca plugin for WakaTime. It gets the focused file through Orca's internal runtime RPC, which is not a stable API. There is no live bridge from WakaTime to ActivityWatch.
 - Claude Code hook watchers such as [aw-watcher-claude-code](https://github.com/TheNilesh/aw-watcher-claude-code): cover one agent only, and need their own hooks next to Orca's.
 
+## aw-client
+
+Orca plugins load no npm packages at runtime. aw-client is one file without dependencies, so the plugin ships it in `vendor/aw-client/`, unchanged. `vendor/aw-client/SOURCE` names the version and its npm checksum. To update it:
+
+```sh
+scripts/vendor-aw-client.sh <version>
+```
+
+The script downloads the package from the npm registry, checks it against the registry's sha512 checksum, and copies `aw-client.js`, its typings and its license.
+
 ## License
 
-MIT
+MIT. `vendor/aw-client/` keeps aw-client's own license.

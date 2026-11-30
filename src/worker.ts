@@ -3,12 +3,14 @@
 // plugin is enabled and shows whether aw-server answers.
 import { hostname } from 'node:os'
 import type { OrcaWorkerApi } from 'orca/worker'
-import { AwClient } from './aw-client.ts'
-import { Tracker, UNKNOWN, type AgentInfo, type Workspace } from './tracker.ts'
+import { AWClient } from '../vendor/aw-client/aw-client.js'
+import { Tracker, UNKNOWN, type AgentInfo, type BucketSpec, type Workspace } from './tracker.ts'
 
 export const TICK_MS = 30_000
 const STATUS_ITEM = 'aw-status'
 const DEFAULT_URL = 'http://localhost:5600'
+const CLIENT_NAME = 'aw-watcher-orca'
+const REQUEST_TIMEOUT_MS = 5000
 
 type WorkspaceRow = { id: string; name: string; project?: string | null; path: string; branch: string | null }
 type FocusContext = { workspaceId?: string; branch: string; displayName: string }
@@ -19,10 +21,11 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   const host = hostname()
   let serverUrl = await readString(orca, 'serverUrl', DEFAULT_URL)
   let trackAgents = (await orca.settings.get('trackAgents')) !== false
-  let client = new AwClient(serverUrl, 'aw-watcher-orca')
+  let client = newClient(serverUrl)
+  // Buckets created on this server since the last error; a restarted server may have lost them.
+  const ensured = new Set<string>()
   let connected: boolean | undefined
   let lastError = ''
-
 
   const setStatus = (ok: boolean, error = ''): void => {
     if (ok === connected && error === lastError) return
@@ -30,7 +33,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     lastError = error
     if (!ok) {
       orca.log(`ActivityWatch unreachable at ${serverUrl}: ${error}`)
-      client.reset()
+      ensured.clear()
     }
     void orca.host
       .call('statusBar.update', {
@@ -41,16 +44,24 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       .catch(() => undefined)
   }
 
+  const ensureBucket = async (bucket: BucketSpec): Promise<void> => {
+    if (ensured.has(bucket.id)) return
+    await client.ensureBucket(bucket.id, bucket.type, bucket.hostname)
+    ensured.add(bucket.id)
+  }
+
   // Only requests that reached aw-server mark it reachable; a tick with nothing to send does not.
   const tracker = new Tracker(
     {
       heartbeat: async (bucket, pulsetime, event) => {
-        await client.heartbeat(bucket, pulsetime, event)
+        await ensureBucket(bucket)
+        await client.heartbeat(bucket.id, pulsetime, event)
         setStatus(true)
       },
       insertEvents: async (bucket, events) => {
         if (events.length === 0) return
-        await client.insertEvents(bucket, events)
+        await ensureBucket(bucket)
+        await client.insertEvents(bucket.id, events)
         setStatus(true)
       }
     },
@@ -107,7 +118,8 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   orca.settings.onDidChange(async () => {
     serverUrl = await readString(orca, 'serverUrl', DEFAULT_URL)
     trackAgents = (await orca.settings.get('trackAgents')) !== false
-    client = new AwClient(serverUrl, 'aw-watcher-orca')
+    client = newClient(serverUrl)
+    ensured.clear()
     connected = undefined
   })
 
@@ -200,6 +212,10 @@ class WorkspaceDirectory {
       return []
     }
   }
+}
+
+function newClient(baseURL: string): AWClient {
+  return new AWClient(CLIENT_NAME, { baseURL, timeout: REQUEST_TIMEOUT_MS })
 }
 
 async function readString(orca: OrcaWorkerApi, key: string, fallback: string): Promise<string> {

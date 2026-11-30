@@ -17,7 +17,8 @@ beforeEach(() => {
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
     if (!serverUp) throw new TypeError('fetch failed')
     requests.push({ url, body: JSON.parse(String(init?.body)) })
-    return new Response(null, { status: 200 })
+    // aw-server answers a heartbeat with the merged event; echoing the body is close enough.
+    return new Response(String(init?.body), { status: 200, headers: { 'Content-Type': 'application/json' } })
   }) as typeof fetch
 })
 

@@ -1,18 +1,18 @@
 import { assert, test } from 'orca/testing'
-import type { AwEvent, BucketSpec } from './aw-client.ts'
-import { languageFromPath, Tracker, type Workspace } from './tracker.ts'
+import type { IEvent } from '../vendor/aw-client/aw-client.js'
+import { languageFromPath, Tracker, type BucketSpec, type Workspace } from './tracker.ts'
 
-type Write = { bucket: string; pulsetime?: number; events: AwEvent[] }
+type Write = { bucket: string; pulsetime?: number; events: IEvent[] }
 
 function recorder() {
   const writes: Write[] = []
   return {
     writes,
     sink: {
-      heartbeat: async (bucket: BucketSpec, pulsetime: number, event: AwEvent) => {
+      heartbeat: async (bucket: BucketSpec, pulsetime: number, event: IEvent) => {
         writes.push({ bucket: bucket.id, pulsetime, events: [event] })
       },
-      insertEvents: async (bucket: BucketSpec, events: AwEvent[]) => {
+      insertEvents: async (bucket: BucketSpec, events: IEvent[]) => {
         writes.push({ bucket: bucket.id, events })
       }
     }
@@ -32,7 +32,7 @@ test('heartbeats the focused workspace with aw-watcher-vscode fields', async () 
       pulsetime: 60,
       events: [
         {
-          timestamp: '2026-11-30T10:00:00.000Z',
+          timestamp: new Date('2026-11-30T10:00:00.000Z'),
           duration: 0,
           data: { project: 'aw-watcher-orca', file: '/src/pinniped', language: 'unknown', branch: 'main', workspace: 'pinniped' }
         }
@@ -103,7 +103,7 @@ test('flushing splits running spans into adjacent events and retries after a fai
   fail = false
   await tracker.flushAgents(T0 + 90_000)
   assert.deepEqual(
-    writes.map((write) => [write.events[0].timestamp, write.events[0].duration]),
+    writes.map((write) => [write.events[0].timestamp.toISOString(), write.events[0].duration]),
     [
       ['2026-11-30T10:00:00.000Z', 30],
       ['2026-11-30T10:00:30.000Z', 60]
