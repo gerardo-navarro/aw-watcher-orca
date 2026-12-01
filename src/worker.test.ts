@@ -115,3 +115,18 @@ test('an unknown focused workspace is logged once with the list rows', async () 
   assert.equal(logged.length, 1)
   assert.match(logged[0], /"workspaceId":"x-1".*wl-1 pinniped \(pinniped\)/)
 })
+
+test('a workspace of a remote runtime takes its path and project from the focus id', async () => {
+  worker = await mountWorker(main, { host: host() })
+  const focus = async (workspaceId: string, branch: string, displayName: string) => {
+    await worker?.emit('workspace.changed', { context: { workspaceId, branch, displayName, terminals: [] } })
+    return (requests.at(-1)?.body as { data: Record<string, string> }).data
+  }
+  const managed = await focus('1bde9d69-b26f-4f81-bca7-08542d02ebe9::/home/gdk/orca/workspaces/gitlab/soapfish', 'issue-8771', 'Issue 8771')
+  assert.deepEqual([managed.project, managed.file], ['gitlab', '/home/gdk/orca/workspaces/gitlab/soapfish'])
+  const checkout = await focus('c6498329-05a6-4ca6-8d8b-d77d8a88291d::/home/dev/work/aw-watcher-orca', 'main', 'main')
+  assert.deepEqual([checkout.project, checkout.file], ['aw-watcher-orca', '/home/dev/work/aw-watcher-orca'])
+  const folder = await focus('580c31a5-8149-4ec0-8fb2-3f75b3a4755e::/home/dev/work/notes::workspace:e1f95f35-b005-423c-bc7d-1800b927d31c', '', 'sockeye')
+  assert.deepEqual([folder.project, folder.file, folder.branch], ['notes', '/home/dev/work/notes', 'unknown'])
+  assert.equal(worker.logs.filter((line) => line.startsWith('Focused workspace not in workspace.list')).length, 0)
+})

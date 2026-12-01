@@ -179,22 +179,24 @@ class WorkspaceDirectory {
   /**
    * The focus event carries an id, a name and a branch; match on the id first, then on both.
    * Folder workspaces have no branch: the context names it `""`, `workspace.list` names it null.
+   * Workspaces of a remote runtime (a Lima VM, a paired server) are not in this machine's
+   * `workspace.list`, so their path and project come from the focus id instead.
    */
   async resolveFocus(context: FocusContext): Promise<Workspace> {
     const branch = context.branch || UNKNOWN
     const found =
       (context.workspaceId ? await this.#find((row) => row.id === context.workspaceId) : undefined) ??
       (await this.#find((row) => row.name === context.displayName && row.branch === branch))
-    if (!found) this.#logUnmatched(context)
-    return (
-      found ?? {
-        id: context.workspaceId ?? context.displayName,
-        name: context.displayName,
-        project: UNKNOWN,
-        branch,
-        path: UNKNOWN
-      }
-    )
+    if (found) return found
+    const location = context.workspaceId ? workspaceLocation(context.workspaceId) : undefined
+    if (!location) this.#logUnmatched(context)
+    return {
+      id: context.workspaceId ?? context.displayName,
+      name: context.displayName,
+      project: location?.project ?? UNKNOWN,
+      branch,
+      path: location?.path ?? UNKNOWN
+    }
   }
 
   #logUnmatched(context: FocusContext): void {
@@ -229,6 +231,20 @@ class WorkspaceDirectory {
       return []
     }
   }
+}
+
+/**
+ * Reads the path and project out of a focus id. Orca names a worktree `<repoId>::<path>` and a
+ * folder workspace inside it `<repoId>::<path>::workspace:<id>`. Orca puts new worktrees in
+ * `…/orca/workspaces/<repo>/<name>`; any other path is the repository's own checkout.
+ */
+export function workspaceLocation(workspaceId: string): { path: string; project: string } | undefined {
+  const path = workspaceId.split('::')[1]
+  if (!path?.startsWith('/')) return undefined
+  const parts = path.split('/').filter(Boolean)
+  const managed = parts.length >= 4 && parts.at(-4) === 'orca' && parts.at(-3) === 'workspaces'
+  const project = managed ? parts.at(-2) : parts.at(-1)
+  return project ? { path, project } : undefined
 }
 
 function newClient(baseURL: string): AWClient {
