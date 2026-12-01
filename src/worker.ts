@@ -14,6 +14,9 @@ const REQUEST_TIMEOUT_MS = 5000
 
 type WorkspaceRow = { id: string; name: string; project?: string | null; path: string; branch: string | null }
 type FocusContext = { workspaceId?: string; branch: string; displayName: string }
+type AgentStatusEvent = { paneKey: string; workspaceId: string | null; terminalId?: string; sessionId?: string }
+type AgentRow = { terminalId: string | null; sessionId?: string | null; title: string | null; agent: string | null }
+type ListedAgent = { agent: string; title: string }
 
 let stop: (() => Promise<void>) | undefined
 
@@ -79,7 +82,9 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   }
 
   const workspaces = new WorkspaceDirectory(orca)
-  const agentKinds = new Map<string, string>()
+  const listedAgents = new Map<string, ListedAgent>()
+  // Logged once each, so the log shows why their spans carry no agent or title.
+  const unlistedPanes = new Set<string>()
 
   orca.events.on('workspace.changed', async ({ context }) => {
     const workspace = context ? await workspaces.resolveFocus(context) : null
@@ -92,10 +97,11 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   orca.events.on('agent.status.changed', async (event) => {
     const workspaceId = event.workspaceListId ?? event.workspaceId
     const workspace = workspaceId ? await workspaces.byId(workspaceId) : null
+    const listed = await listedAgent(event)
     const info: AgentInfo = {
       workspace,
-      title: event.title ?? UNKNOWN,
-      agent: await agentKind(event.paneKey, event.terminalId, event.workspaceId)
+      title: event.title ?? listed?.title ?? UNKNOWN,
+      agent: listed?.agent ?? UNKNOWN
     }
     await send(() => tracker.agentStatus(event.paneKey, event.state, info, Date.now()))
   })
@@ -136,19 +142,38 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     await send(() => tracker.close(Date.now()))
   }
 
-  // agents.list names the agent CLI (claude, codex, ...); the status event does not.
-  async function agentKind(paneKey: string, terminalId?: string, workspaceId?: string | null): Promise<string> {
-    const known = agentKinds.get(paneKey)
+  // agents.list names the agent CLI (claude, codex, ...) and its title; the status event may not.
+  // A terminal agent is found by its terminal, an Orca chat (no terminal) by its session.
+  async function listedAgent(event: AgentStatusEvent): Promise<ListedAgent | undefined> {
+    const known = listedAgents.get(event.paneKey)
     if (known) return known
-    if (!terminalId || !workspaceId) return UNKNOWN
+    if (!event.workspaceId) return undefined
+    let rows: AgentRow[]
     try {
-      const { agents } = await orca.host.call('agents.list', { workspaceId })
-      const kind = agents.find((agent) => agent.terminalId === terminalId)?.agent ?? UNKNOWN
-      if (kind !== UNKNOWN) agentKinds.set(paneKey, kind)
-      return kind
-    } catch {
-      return UNKNOWN
+      rows = (await orca.host.call('agents.list', { workspaceId: event.workspaceId })).agents
+    } catch (error) {
+      logUnlisted(event, `agents.list failed: ${error instanceof Error ? error.message : String(error)}`)
+      return undefined
     }
+    const row = rows.find(
+      (agent) =>
+        (event.terminalId !== undefined && agent.terminalId === event.terminalId) ||
+        (event.sessionId !== undefined && agent.sessionId === event.sessionId)
+    )
+    if (!row) {
+      logUnlisted(event, `rows: ${rows.map((agent) => `${agent.terminalId}/${agent.sessionId} ${agent.agent}`).join(', ') || 'none'}`)
+      return undefined
+    }
+    const found = { agent: row.agent ?? UNKNOWN, title: row.title ?? UNKNOWN }
+    if (row.agent) listedAgents.set(event.paneKey, found)
+    return found
+  }
+
+  function logUnlisted(event: AgentStatusEvent, detail: string): void {
+    if (unlistedPanes.has(event.paneKey)) return
+    unlistedPanes.add(event.paneKey)
+    const { paneKey, workspaceId, terminalId, sessionId } = event
+    orca.log(`Agent not in agents.list: ${JSON.stringify({ paneKey, workspaceId, terminalId, sessionId })}; ${detail}`)
   }
 }
 

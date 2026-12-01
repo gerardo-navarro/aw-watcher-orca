@@ -41,7 +41,12 @@ function host(workspaces: unknown = workspaceList) {
     settings: { serverUrl: 'http://aw.test:5666', trackAgents: true },
     results: {
       'workspace.list': workspaces,
-      'agents.list': { agents: [{ terminalId: 't1', title: 'Fix bug', agent: 'claude', state: 'working', stateStartedAt: 0 }] },
+      'agents.list': {
+        agents: [
+          { terminalId: 't1', title: 'Fix bug', agent: 'claude', state: 'working', stateStartedAt: 0 },
+          { terminalId: null, title: 'Pull latest version', agent: 'claude', state: 'working', stateStartedAt: 0, sessionId: 's-chat' }
+        ]
+      },
       'statusBar.update': { ok: true }
     }
   })
@@ -83,6 +88,29 @@ test('an agent working span lands in the agents bucket with its kind', async () 
   assert.deepEqual(event.data, {
     agent: 'claude', title: 'Fix bug', state: 'working', project: 'aw-watcher-orca', branch: 'pinniped', workspace: 'pinniped'
   })
+})
+
+test('an Orca chat has no terminal, so its kind and title come from its session', async () => {
+  worker = await mountWorker(main, { host: host() })
+  const status = { workspaceId: 'wl-1', workspaceListId: 'wl-1', paneKey: 'structured-agent-session-s-chat', sessionId: 's-chat', receivedAt: 1 }
+  await worker.emit('agent.status.changed', { ...status, state: 'working' })
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  await worker.emit('agent.status.changed', { ...status, state: 'done' })
+  const insert = requests.find((request) => request.url.endsWith('/events'))
+  const [event] = insert?.body as { data: Record<string, string> }[]
+  assert.equal(event.data.agent, 'claude')
+  assert.equal(event.data.title, 'Pull latest version')
+  assert.equal(worker.logs.filter((line) => line.startsWith('Agent not in agents.list')).length, 0)
+})
+
+test('an agent missing from agents.list is logged once', async () => {
+  worker = await mountWorker(main, { host: host() })
+  const status = { workspaceId: 'wl-1', paneKey: 'pane-x', sessionId: 's-gone', receivedAt: 1 }
+  await worker.emit('agent.status.changed', { ...status, state: 'working' })
+  await worker.emit('agent.status.changed', { ...status, state: 'done' })
+  const logged = worker.logs.filter((line) => line.startsWith('Agent not in agents.list'))
+  assert.equal(logged.length, 1)
+  assert.match(logged[0], /"sessionId":"s-gone".*t1\/undefined claude, null\/s-chat claude/)
 })
 
 test('an unreachable server is reported in the status bar and never throws', async () => {
