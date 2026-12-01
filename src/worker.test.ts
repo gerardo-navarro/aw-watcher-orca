@@ -44,8 +44,12 @@ function host(workspaces: unknown = workspaceList) {
       'agents.list': {
         agents: [
           { terminalId: 't1', title: 'Fix bug', agent: 'claude', state: 'working', stateStartedAt: 0 },
-          { terminalId: null, title: 'Pull latest version', agent: 'claude', state: 'working', stateStartedAt: 0, sessionId: 's-chat' }
+          { terminalId: null, title: null, agent: 'claude', state: 'working', stateStartedAt: 0, sessionId: 's-chat' }
         ]
+      },
+      'agent.listSessions': {
+        sessions: [{ sessionId: 's-chat', agent: 'claude', title: 'Pull latest version', workspaceId: 'wl-1', hostId: 'local', branch: 'pinniped', createdAt: 0, updatedAt: 0, messageCount: 1, totalTokens: 1, running: true }],
+        truncated: false
       },
       'statusBar.update': { ok: true }
     }
@@ -90,7 +94,7 @@ test('an agent working span lands in the agents bucket with its kind', async () 
   })
 })
 
-test('an Orca chat has no terminal, so its kind and title come from its session', async () => {
+test('an Orca chat has no terminal, so its kind comes from its session and its title from the session history', async () => {
   worker = await mountWorker(main, { host: host() })
   const status = { workspaceId: 'wl-1', workspaceListId: 'wl-1', paneKey: 'structured-agent-session-s-chat', sessionId: 's-chat', receivedAt: 1 }
   await worker.emit('agent.status.changed', { ...status, state: 'working' })

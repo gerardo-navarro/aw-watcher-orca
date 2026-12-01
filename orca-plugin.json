@@ -7,7 +7,7 @@
   "author": { "name": "Gerardo Navarro" },
   "license": "MIT",
   "engines": {
-    "orca": ">=1.4.248"
+    "orca": ">=1.4.259"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,
@@ -15,6 +15,7 @@
   "capabilities": [
     { "kind": "workspace:read" },
     { "kind": "agent:read" },
+    { "kind": "history:read" },
     { "kind": "settings:own" }
   ],
   "contributes": {

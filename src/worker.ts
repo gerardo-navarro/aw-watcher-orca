@@ -164,9 +164,22 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       logUnlisted(event, `rows: ${rows.map((agent) => `${agent.terminalId}/${agent.sessionId} ${agent.agent}`).join(', ') || 'none'}`)
       return undefined
     }
-    const found = { agent: row.agent ?? UNKNOWN, title: row.title ?? UNKNOWN }
-    if (row.agent) listedAgents.set(event.paneKey, found)
+    const title = row.title ?? (event.sessionId ? await sessionTitle(event.workspaceId, event.sessionId) : undefined)
+    const found = { agent: row.agent ?? UNKNOWN, title: title ?? UNKNOWN }
+    // A new chat may get its title later, so keep looking until it has one.
+    if (row.agent && title) listedAgents.set(event.paneKey, found)
     return found
+  }
+
+  // agents.list gives an Orca chat no title; its entry in the Agent Session History has one.
+  async function sessionTitle(workspaceId: string, sessionId: string): Promise<string | undefined> {
+    try {
+      const { sessions } = await orca.host.call('agent.listSessions', { workspaceId })
+      return sessions.find((session) => session.sessionId === sessionId)?.title || undefined
+    } catch (error) {
+      orca.log(`agent.listSessions failed: ${error instanceof Error ? error.message : String(error)}`)
+      return undefined
+    }
   }
 
   function logUnlisted(event: AgentStatusEvent, detail: string): void {

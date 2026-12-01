@@ -27,7 +27,7 @@ git clone <this repo> aw-watcher-orca
 orca plugin install ./aw-watcher-orca      # or, while developing: orca plugin dev load ./aw-watcher-orca
 ```
 
-Orca asks you to approve the access it needs: `workspace:read`, `agent:read`, `settings:own`, a hook on `editor.save.before` (observe only, it never changes or blocks a save) and a status bar item.
+Orca asks you to approve the access it needs: `workspace:read`, `agent:read`, `history:read` (the titles of Orca chats), `settings:own`, a hook on `editor.save.before` (observe only, it never changes or blocks a save) and a status bar item.
 
 The **AW** item in the status bar turns green once aw-server accepts data and red when it cannot be reached. Pressing it runs **ActivityWatch: Show status**.
 
