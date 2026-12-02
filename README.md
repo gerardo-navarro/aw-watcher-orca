@@ -24,10 +24,16 @@ Plugins run where the Orca app runs, so aw-server must run on that machine, or y
 
 ```sh
 git clone <this repo> aw-watcher-orca
-orca plugin install ./aw-watcher-orca      # or, while developing: orca plugin dev load ./aw-watcher-orca
+orca plugin install "$PWD/aw-watcher-orca"
 ```
 
-Orca asks you to approve the access it needs: `workspace:read`, `agent:read`, `history:read` (the titles of Orca chats), `settings:own`, a hook on `editor.save.before` (observe only, it never changes or blocks a save) and a status bar item.
+The first run installs nothing. It lists the access the plugin asks for and prints a fingerprint: `workspace:read`, `agent:read`, `history:read` (the titles of Orca chats), `settings:own`, a hook on `editor.save.before` (observe only, it never changes or blocks a save) and a status bar item. Approve that access by running the printed command:
+
+```sh
+orca plugin install "$PWD/aw-watcher-orca" --approve ap1-…
+```
+
+The approval covers exactly these files and this access. After a `git pull`, update the same way: `orca plugin update local.aw-watcher-orca` prints the new fingerprint, then rerun it with `--approve`.
 
 The **AW** item in the status bar turns green once aw-server accepts data and red when it cannot be reached. Pressing it runs **ActivityWatch: Show status**.
 
@@ -41,6 +47,7 @@ Under Settings → Plugins → ActivityWatch:
 ## Limits
 
 - Orca's plugin API does not say whether the Orca window is in front, and does not report keystrokes. The editor bucket therefore counts the focused workspace while Orca runs. Filter it with the AFK watcher (the ActivityWatch UI does this by default), or intersect it with `aw-watcher-window` events for the Orca app in a custom query.
+- An Orca chat that has no agent session id yet cannot be told apart from other chats, so its spans carry `agent` and `title` `unknown`.
 - The plugin API has no event for the file open in the editor, only for saves. Saves made by agents do not count as your file activity; they show up as agent time.
 
 ## Develop
