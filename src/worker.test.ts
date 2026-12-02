@@ -117,6 +117,27 @@ test('an agent missing from agents.list is logged once', async () => {
   assert.match(logged[0], /"sessionId":"s-gone".*t1\/undefined claude, null\/s-chat claude/)
 })
 
+test('an agent outside workspace.list takes the workspace it was focused in, or what its id tells', async () => {
+  worker = await mountWorker(main, { host: host() })
+  const atrain = 'd4f89af0-59f1-4f13-8255-7964274195bf::/Users/me/Development/project-atrain'
+  const soapfish = '1bde9d69-b26f-4f81-bca7-08542d02ebe9::/home/gdk/orca/workspaces/gitlab/soapfish'
+  await worker.emit('workspace.changed', { context: { workspaceId: soapfish, branch: 'issue-8771', displayName: 'Issue 8771', terminals: [] } })
+  for (const [paneKey, workspaceId] of [['pane-a', atrain], ['pane-s', soapfish]]) {
+    const status = { workspaceId, workspaceListId: `identity:wt2:local:${paneKey}`, paneKey, sessionId: 's-chat', receivedAt: 1 }
+    await worker.emit('agent.status.changed', { ...status, state: 'working' })
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    await worker.emit('agent.status.changed', { ...status, state: 'done' })
+  }
+  const spans = requests
+    .filter((request) => request.url.endsWith('/events'))
+    .flatMap((request) => request.body as { data: Record<string, string> }[])
+    .map(({ data }) => [data.project, data.workspace, data.branch])
+  assert.deepEqual(spans, [
+    ['project-atrain', 'project-atrain', 'unknown'],
+    ['gitlab', 'Issue 8771', 'issue-8771']
+  ])
+})
+
 test('an unreachable server is reported in the status bar and never throws', async () => {
   serverUp = false
   const mocked = host()

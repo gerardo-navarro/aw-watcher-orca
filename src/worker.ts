@@ -95,8 +95,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   orca.events.on('workspace.removed', () => workspaces.invalidate())
 
   orca.events.on('agent.status.changed', async (event) => {
-    const workspaceId = event.workspaceListId ?? event.workspaceId
-    const workspace = workspaceId ? await workspaces.byId(workspaceId) : null
+    const workspace = await workspaces.forAgent(event.workspaceListId, event.workspaceId)
     const listed = await listedAgent(event)
     const info: AgentInfo = {
       workspace,
@@ -201,6 +200,8 @@ class WorkspaceDirectory {
   #rows: Workspace[] | undefined
   // Logged once each, so the log shows why their events carry no project.
   readonly #unmatched = new Set<string>()
+  // Focused workspaces missing from workspace.list, by focus id, so their agents get the same name and branch.
+  readonly #unlisted = new Map<string, Workspace>()
 
   constructor(orca: OrcaWorkerApi) {
     this.#orca = orca
@@ -210,8 +211,21 @@ class WorkspaceDirectory {
     this.#rows = undefined
   }
 
-  async byId(id: string): Promise<Workspace | null> {
-    return (await this.#find((row) => row.id === id)) ?? null
+  /**
+   * An agent's workspace: its `workspace.list` row, else the focused workspace it runs in,
+   * else what its id tells. `workspaceListId` names the row; `workspaceId` is the focus id.
+   */
+  async forAgent(listId: string | undefined, workspaceId: string | null): Promise<Workspace | null> {
+    const id = listId ?? workspaceId
+    const row = id ? await this.#find((candidate) => candidate.id === id) : undefined
+    if (row) return row
+    if (!workspaceId) return null
+    const focused = this.#unlisted.get(workspaceId)
+    if (focused) return focused
+    const location = workspaceLocation(workspaceId)
+    if (!location) return null
+    const name = location.path.split('/').filter(Boolean).at(-1) ?? UNKNOWN
+    return { id: workspaceId, name, project: location.project, branch: UNKNOWN, path: location.path }
   }
 
   /**
@@ -228,13 +242,15 @@ class WorkspaceDirectory {
     if (found) return found
     const location = context.workspaceId ? workspaceLocation(context.workspaceId) : undefined
     if (!location) this.#logUnmatched(context)
-    return {
+    const workspace = {
       id: context.workspaceId ?? context.displayName,
       name: context.displayName,
       project: location?.project ?? UNKNOWN,
       branch,
       path: location?.path ?? UNKNOWN
     }
+    if (context.workspaceId) this.#unlisted.set(context.workspaceId, workspace)
+    return workspace
   }
 
   #logUnmatched(context: FocusContext): void {
